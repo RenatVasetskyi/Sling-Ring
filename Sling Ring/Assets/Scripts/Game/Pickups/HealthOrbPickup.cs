@@ -53,7 +53,6 @@ namespace Game.Pickups
             _pauseService?.Unregister(this);
         }
 
-        /// <summary>Mechanical pause: freeze the orb's idle bob/glow on the current frame.</summary>
         public void Pause()
         {
             _paused = true;

@@ -107,3 +107,7 @@ InitTestScene*.unity*
 
 # Dev screenshots (manage_camera / editor captures) — not game content
 /[Aa]ssets/[Ss]creenshots/
+
+# OS and IDE
+.DS_Store
+.idea/

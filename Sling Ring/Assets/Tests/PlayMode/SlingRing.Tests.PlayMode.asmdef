@@ -6,7 +6,8 @@
         "UnityEditor.TestRunner",
         "SlingRing.Data",
         "SlingRing.Core",
-        "SlingRing.Game"
+        "SlingRing.Game",
+        "Zenject"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

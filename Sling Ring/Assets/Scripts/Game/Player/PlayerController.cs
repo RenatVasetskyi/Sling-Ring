@@ -56,13 +56,10 @@ namespace Game.Player
         public int MaxHealth => _health.Max;
         internal PlayerData Data => _data;
 
-        /// <summary>Dash readiness for the HUD: 0 just after a dash, filling to 1 when the cooldown is up.</summary>
         public float DashCharge01 => _dash.Charge01;
 
-        /// <summary>The lasso combat component, baked on the player prefab — read directly instead of a GetComponent reach-in.</summary>
         public EnemySlingshot Slingshot => _slingshot;
 
-        /// <summary>The ultimate ability, baked on the player prefab — read directly instead of a GetComponent reach-in.</summary>
         public PlayerUltimate Ultimate => _ultimate;
 
         [Inject]
@@ -161,7 +158,6 @@ namespace Game.Player
             Dashed?.Invoke();
         }
 
-        // --- state transitions ----------------------------------------------------------------
         private void ChangeToIdleState()
         {
             if (!_isDead)

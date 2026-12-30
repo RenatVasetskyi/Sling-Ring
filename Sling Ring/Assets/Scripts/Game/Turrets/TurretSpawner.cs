@@ -1,4 +1,3 @@
-using System.Collections;
 using Architecture.Services.Interfaces;
 using Data;
 using Game.Spawning;
@@ -7,133 +6,64 @@ using UnityEngine;
 namespace Game.Turrets
 {
     /// <summary>
-    ///     Spawns stationary <see cref="Turret" />s inside the play ring at a fixed cadence up to a cap, placing each
-    ///     via the shared <see cref="SafeSpawnFinder" /> so it never lands on a wall, pit, another spawn, or the player.
-    ///     A turret's <see cref="Turret.Despawned" /> frees its slot so the loop refills to the cap. Mechanical-pause
-    ///     aware — the spawn timer holds while paused.
+    ///     Places stationary <see cref="Turret" />s on clear spots of the arena. Cadence and cap live in
+    ///     <see cref="CappedSpawnLoop" />; a turret that self-destructs frees its slot for the next one.
     /// </summary>
-    public class TurretSpawner : ITurretSpawner, IPausable
+    public class TurretSpawner : ITurretSpawner
     {
-        private readonly ICoroutineRunner _coroutineRunner;
         private readonly GameSettings _gameSettings;
-        private readonly IPauseService _pauseService;
+        private readonly CappedSpawnLoop _loop;
         private readonly ISafeSpawnFinder _placementFinder = new SafeSpawnFinder();
         private readonly ITurretFactory _turretFactory;
-        private int _activeTurrets;
         private Transform _parent;
-        private bool _paused;
         private Transform _player;
-
-        private Coroutine _spawnRoutine;
 
         public TurretSpawner(ICoroutineRunner coroutineRunner, ITurretFactory turretFactory, GameSettings gameSettings,
             IPauseService pauseService)
         {
-            _coroutineRunner = coroutineRunner;
             _turretFactory = turretFactory;
             _gameSettings = gameSettings;
-            _pauseService = pauseService;
-        }
-
-        public void Pause()
-        {
-            _paused = true;
-        }
-
-        public void Resume()
-        {
-            _paused = false;
-        }
-
-        // WaitForSeconds that holds its remaining time while paused instead of restarting the interval.
-        private IEnumerator PausableWait(float seconds)
-        {
-            float remaining = seconds;
-
-            while (remaining > 0f)
-            {
-                if (!_paused)
-                    remaining -= Time.deltaTime;
-
-                yield return null;
-            }
+            _loop = new CappedSpawnLoop(coroutineRunner, pauseService,
+                () => _gameSettings.TurretData.SpawnInterval, () => _gameSettings.TurretData.MaxActive, TrySpawn);
         }
 
         public void Initialize(Vector3 center, Transform player, Transform parent)
         {
             _player = player;
             _parent = parent;
-            _activeTurrets = 0;
-            _placementFinder.Initialize(center, player, _gameSettings.SpawnAreaData, BlockerMask());
-        }
-
-        // Walls/boxes + the Default-layer pit & pickup triggers (ObstacleLayer) plus live enemies (EnemyLayer),
-        // so one clearance test keeps a fresh turret off all of them.
-        private LayerMask BlockerMask()
-        {
-            return _gameSettings.SlingshotData.ObstacleLayer.value | _gameSettings.SlingshotData.EnemyLayer.value;
+            _loop.Reset();
+            _placementFinder.Initialize(center, player, _gameSettings.SpawnAreaData,
+                _gameSettings.SlingshotData.SpawnBlockerMask);
         }
 
         public void StartSpawn()
         {
-            if (_spawnRoutine != null)
-                return;
-
-            _spawnRoutine = _coroutineRunner.StartCoroutine(SpawnLoop());
-            _pauseService.Register(this);
+            _loop.Start();
         }
 
         public void StopSpawn()
         {
-            _pauseService?.Unregister(this);
-
-            if (_spawnRoutine == null)
-                return;
-
-            try
-            {
-                _coroutineRunner.StopCoroutine(_spawnRoutine);
-            }
-            catch (MissingReferenceException)
-            {
-                // Unity can destroy the runner before Zenject disposes local scene services.
-            }
-            finally
-            {
-                _spawnRoutine = null;
-            }
+            _loop.Stop();
         }
 
-        private IEnumerator SpawnLoop()
-        {
-            while (true)
-            {
-                yield return PausableWait(_gameSettings.TurretData.SpawnInterval);
-
-                if (_activeTurrets < _gameSettings.TurretData.MaxActive)
-                    Spawn();
-            }
-        }
-
-        private void Spawn()
+        private bool TrySpawn()
         {
             if (!_placementFinder.TryFind(out Vector3 position))
-                return;
+                return false;
 
             Turret turret = _turretFactory.CreateTurret(position, _parent, _player);
 
             if (turret == null)
-                return;
+                return false;
 
             turret.Despawned += OnTurretDespawned;
-            _activeTurrets++;
+            return true;
         }
 
-        // A turret self-destructed (lifetime ended) — free its slot so the loop can spawn a replacement.
         private void OnTurretDespawned(Turret turret)
         {
             turret.Despawned -= OnTurretDespawned;
-            _activeTurrets = Mathf.Max(0, _activeTurrets - 1);
+            _loop.Release();
         }
     }
 }

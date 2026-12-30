@@ -31,7 +31,6 @@ namespace Game.Enemy
             _healthBar.SetHealth(maxHealth, maxHealth);
         }
 
-        /// <summary>Forwards a health change to the bar (no-op if the bar was never created).</summary>
         public void SetHealth(int current, int max)
         {
             _healthBar?.SetHealth(current, max);
@@ -43,7 +42,6 @@ namespace Game.Enemy
             _healthBar?.SetVisible(false);
         }
 
-        /// <summary>Show the bar again on pooled respawn (the same instance was hidden when it last died).</summary>
         public void Show()
         {
             _healthBar?.SetVisible(true);

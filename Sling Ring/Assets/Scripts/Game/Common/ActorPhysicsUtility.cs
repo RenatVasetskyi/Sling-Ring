@@ -32,7 +32,6 @@ namespace Game.Common
             return capsule;
         }
 
-        /// <summary>True if every component of the vector is a real, finite number (no NaN / Infinity).</summary>
         public static bool IsFinite(Vector3 v)
         {
             return float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);

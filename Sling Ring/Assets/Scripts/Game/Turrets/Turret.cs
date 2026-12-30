@@ -46,7 +46,6 @@ namespace Game.Turrets
             _pauseService?.Register(this);
         }
 
-        /// <summary>Mechanical pause: freeze the aim, the fire + life timers, and the collapse tween.</summary>
         public void Pause()
         {
             _paused = true;

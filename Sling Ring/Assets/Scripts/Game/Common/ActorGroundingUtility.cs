@@ -4,13 +4,15 @@ using UnityEngine;
 namespace Game.Common
 {
     /// <summary>
-    ///     Pure static grounding helpers — snapping actors onto physical ground and probing for it. The tuning
-    ///     (<see cref="GroundingData" />) is passed in per call, so there is NO hidden global state and every
-    ///     method is a pure function of its inputs (order-independent + testable).
+    ///     Finds the ground under an actor and snaps the actor onto it. The tuning (<see cref="GroundingData" />) is
+    ///     passed in per call. An enemy without a NavMeshAgent probes on every physics step, so the ray writes into a
+    ///     shared buffer and the ground mask is built without <c>LayerMask.GetMask</c>, which allocates its params
+    ///     array each time.
     /// </summary>
     public static class ActorGroundingUtility
     {
         private const string GroundLayerName = "Ground";
+        private static readonly RaycastHit[] HitBuffer = new RaycastHit[16];
 
         public static float GetBottomOffset(Transform actor)
         {
@@ -33,12 +35,7 @@ namespace Game.Common
             if (collider == null)
                 return false;
 
-            int groundMask = LayerMask.GetMask(GroundLayerName);
-
-            if (groundMask == 0)
-                return true;
-
-            return (groundMask & (1 << collider.gameObject.layer)) != 0;
+            return (GetGroundMask() & (1 << collider.gameObject.layer)) != 0;
         }
 
         public static bool SnapToGround(Transform actor, GroundingData grounding, float probeDistance = -1f,
@@ -60,12 +57,9 @@ namespace Game.Common
             if (actor == null)
                 return false;
 
-            RaycastHit[] hits = CastGroundProbe(actor, probeDistance, groundClearance, out float bottomOffset);
+            int hitCount = CastGroundProbe(actor, probeDistance, groundClearance, out float bottomOffset);
 
-            if (hits.Length == 0)
-                return false;
-
-            if (!TryFindNearestGroundHit(actor, grounding, hits, out RaycastHit bestHit))
+            if (!TryFindNearestGroundHit(actor, grounding, hitCount, out RaycastHit bestHit))
                 return false;
 
             groundedPosition = BuildGroundedPosition(actor, bestHit, bottomOffset, groundClearance);
@@ -80,20 +74,21 @@ namespace Game.Common
             return position;
         }
 
-        private static RaycastHit[] CastGroundProbe(Transform actor, float probeDistance, float groundClearance,
+        private static int CastGroundProbe(Transform actor, float probeDistance, float groundClearance,
             out float bottomOffset)
         {
             bottomOffset = GetBottomOffset(actor);
             Vector3 origin = actor.position + Vector3.up * (bottomOffset + probeDistance * 0.5f);
             float distance = probeDistance + bottomOffset + Mathf.Abs(groundClearance);
-            return Physics.RaycastAll(origin, Vector3.down, distance, GetGroundMask(),
+            return Physics.RaycastNonAlloc(origin, Vector3.down, HitBuffer, distance, GetGroundMask(),
                 QueryTriggerInteraction.Ignore);
         }
 
+        // Without a Ground layer in the project every collider counts as ground.
         private static int GetGroundMask()
         {
-            int groundMask = LayerMask.GetMask(GroundLayerName);
-            return groundMask == 0 ? ~0 : groundMask;
+            int layer = LayerMask.NameToLayer(GroundLayerName);
+            return layer < 0 ? ~0 : 1 << layer;
         }
 
         private static bool IsValidGroundHit(Transform actor, GroundingData grounding, RaycastHit hit)
@@ -114,15 +109,17 @@ namespace Game.Common
                 groundClearance = grounding.GroundClearance;
         }
 
-        private static bool TryFindNearestGroundHit(Transform actor, GroundingData grounding, RaycastHit[] hits,
+        private static bool TryFindNearestGroundHit(Transform actor, GroundingData grounding, int hitCount,
             out RaycastHit bestHit)
         {
             bestHit = default;
             float bestDistance = float.MaxValue;
             bool foundGround = false;
 
-            foreach (RaycastHit hit in hits)
+            for (int i = 0; i < hitCount; i++)
             {
+                RaycastHit hit = HitBuffer[i];
+
                 if (!IsValidGroundHit(actor, grounding, hit))
                     continue;
 

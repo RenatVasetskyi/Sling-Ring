@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Game.Enemy.States
 {
     /// <summary>
-    ///     Terminal state: stops the enemy (disable agent, clear flags + knockback/stasis timers), plays the death
+    ///     Terminal state: stops the enemy (disable agent, clear flags + knockback timer), plays the death
     ///     clip, then triggers the pool-return. Does NOT freeze the body — an enemy killed mid-flight must DROP to
     ///     the ground (left non-kinematic under gravity, only horizontal drift + spin killed) so the death clip plays
     ///     on the floor, not hanging in the air. The pool-return coroutine lives on the controller via
@@ -39,7 +39,6 @@ namespace Game.Enemy.States
             _context.Movement.DisableAgent(); // leaves the rigidbody non-kinematic so it can still fall
             _context.ClearFlags();
             _context.Timers.Knockback.Clear();
-            _context.Timers.Stasis.Clear();
 
             Rigidbody rigidbody = _context.Rigidbody;
 

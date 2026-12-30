@@ -110,7 +110,7 @@ namespace Game.Combat
             }
 
             _wrapRing.enabled = true;
-            ApplyLineVisuals(_wrapRing, 0.7f, frame.ChargeProgress, frame.TensionWarning);
+            ApplyLineVisuals(_wrapRing, _data.WrapRingWidthMultiplier, frame.ChargeProgress, frame.TensionWarning);
 
             if (frame.Wrapping)
                 DrawWrappingRing(frame);
@@ -122,8 +122,7 @@ namespace Game.Combat
         {
             float progress = Mathf.Clamp01(frame.WrapTimer / Mathf.Max(_data.WrapDuration, 0.01f));
             float visibleProgress = Mathf.SmoothStep(0f, 1f, progress);
-            int maxPoints = 48;
-            int pointCount = Mathf.Max(2, Mathf.RoundToInt(maxPoints * visibleProgress));
+            int pointCount = Mathf.Max(2, Mathf.RoundToInt(_data.WrapRingSegments * visibleProgress));
 
             _wrapRing.loop = false;
             _wrapRing.positionCount = pointCount;
@@ -149,12 +148,12 @@ namespace Game.Combat
         private void DrawSpinningRing(RopeFrame frame)
         {
             _wrapRing.loop = true;
-            _wrapRing.positionCount = 48;
+            _wrapRing.positionCount = _data.WrapRingSegments;
 
             EnemyWrapMetrics metrics = GetEnemyWrapMetrics(frame.GrabbedEnemy);
             Vector3 center = metrics.Center;
             float twist = Time.time * _data.WrapSpinSpeed;
-            float verticalWave = Mathf.Min(metrics.VerticalRange * 0.18f, 0.08f);
+            float verticalWave = Mathf.Min(metrics.VerticalRange * _data.SpinRingWobble, _data.SpinRingWobbleMax);
 
             for (int i = 0; i < _wrapRing.positionCount; i++)
             {
@@ -174,7 +173,7 @@ namespace Game.Combat
                 return new EnemyWrapMetrics(
                     enemy != null ? enemy.transform.position : Vector3.zero,
                     Mathf.Max(_data.MinWrapRadius, _data.WrapRadius),
-                    0.55f,
+                    _data.WrapVerticalFallback,
                     _owner.right,
                     _owner.forward);
             }
@@ -183,7 +182,8 @@ namespace Game.Combat
             float targetRadius = horizontalRadius * _data.WrapRadiusScale + _data.WrapRadiusPadding;
             float maxRadius = Mathf.Max(_data.MinWrapRadius, _data.WrapRadius);
             float radius = Mathf.Clamp(targetRadius, _data.MinWrapRadius, maxRadius);
-            float verticalRange = Mathf.Clamp(bounds.size.y * _data.WrapVerticalScale, 0.35f, 0.68f);
+            float verticalRange = Mathf.Clamp(bounds.size.y * _data.WrapVerticalScale,
+                _data.WrapVerticalLimits.x, _data.WrapVerticalLimits.y);
             GetWrapAxes(bounds.center, out Vector3 sideAxis, out Vector3 depthAxis);
 
             return new EnemyWrapMetrics(bounds.center, radius, verticalRange, sideAxis, depthAxis);

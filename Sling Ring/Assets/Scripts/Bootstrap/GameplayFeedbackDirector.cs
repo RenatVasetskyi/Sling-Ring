@@ -42,7 +42,6 @@ namespace Game.Scene
             _gameSettings = gameSettings;
         }
 
-        /// <summary>Subscribe to every source of player-facing feedback. Call once the world is built.</summary>
         public void Bind(PlayerController player, IBattleCamera camera)
         {
             _player = player;

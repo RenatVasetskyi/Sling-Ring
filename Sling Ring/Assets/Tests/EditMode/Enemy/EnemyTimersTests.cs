@@ -7,7 +7,7 @@ namespace SlingRing.Tests.EditMode.Enemy
     ///     EditMode unit tests for <see cref="EnemyTimers" /> — the plain-C# bag of per-enemy countdown cooldowns
     ///     and elapsed-time up-counters gathered off <c>EnemyController</c>. Pure field math, no scene objects,
     ///     fully deterministic. The key invariant pinned here: <see cref="EnemyTimers.TickFixed" /> decrements
-    ///     ONLY the five state-independent cooldowns; <see cref="EnemyTimers.Knockback" /> and
+    ///     ONLY the four state-independent cooldowns; <see cref="EnemyTimers.Knockback" /> and
     ///     <see cref="EnemyTimers.HeldDamage" /> are decremented inside their owning states
     ///     (EnemyKnockbackState / EnemyGrabbedState) and the up-counters are advanced by the recovery/ringout
     ///     states, so a regression that ticks any of them here would double-count time.
@@ -27,9 +27,8 @@ namespace SlingRing.Tests.EditMode.Enemy
 
         [TestCase(0.02f)]
         [TestCase(0.5f)]
-        public void TickFixed_DecrementsFiveStateIndependentCooldowns(float deltaTime)
+        public void TickFixed_DecrementsStateIndependentCooldowns(float deltaTime)
         {
-            _timers.Stasis.Set(2f);
             _timers.AttackCooldown.Set(2f);
             _timers.ImpactDamageCooldown.Set(2f);
             _timers.GroundBounceCooldown.Set(2f);
@@ -37,7 +36,6 @@ namespace SlingRing.Tests.EditMode.Enemy
 
             _timers.TickFixed(deltaTime);
 
-            Assert.That(_timers.Stasis.Remaining, Is.EqualTo(2f - deltaTime).Within(Tolerance));
             Assert.That(_timers.AttackCooldown.Remaining, Is.EqualTo(2f - deltaTime).Within(Tolerance));
             Assert.That(_timers.ImpactDamageCooldown.Remaining, Is.EqualTo(2f - deltaTime).Within(Tolerance));
             Assert.That(_timers.GroundBounceCooldown.Remaining, Is.EqualTo(2f - deltaTime).Within(Tolerance));
@@ -83,7 +81,6 @@ namespace SlingRing.Tests.EditMode.Enemy
         public void ResetAll_ZeroesEveryCooldownAndUpCounter()
         {
             _timers.Knockback.Set(1f);
-            _timers.Stasis.Set(2f);
             _timers.HeldDamage.Set(3f);
             _timers.AttackCooldown.Set(4f);
             _timers.ImpactDamageCooldown.Set(5f);
@@ -95,7 +92,6 @@ namespace SlingRing.Tests.EditMode.Enemy
             _timers.ResetAll();
 
             Assert.That(_timers.Knockback.Remaining, Is.EqualTo(0f).Within(Tolerance));
-            Assert.That(_timers.Stasis.Remaining, Is.EqualTo(0f).Within(Tolerance));
             Assert.That(_timers.HeldDamage.Remaining, Is.EqualTo(0f).Within(Tolerance));
             Assert.That(_timers.AttackCooldown.Remaining, Is.EqualTo(0f).Within(Tolerance));
             Assert.That(_timers.ImpactDamageCooldown.Remaining, Is.EqualTo(0f).Within(Tolerance));
