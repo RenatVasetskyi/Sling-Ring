@@ -111,3 +111,7 @@ InitTestScene*.unity*
 *.data
 *.raw
 *.snap
+
+# OS and IDE files
+.DS_Store
+.idea/

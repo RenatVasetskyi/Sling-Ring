@@ -1,6 +1,6 @@
 # EditorConfig — https://editorconfig.org
 # Rider / dotnet format honour this; it complements the Rider layout profile in
-# "Pulse Arena.sln.DotSettings" (which owns member ordering + formatting).
+# "Sling Ring.sln.DotSettings" (which owns member ordering + formatting).
 root = true
 
 [*.cs]
