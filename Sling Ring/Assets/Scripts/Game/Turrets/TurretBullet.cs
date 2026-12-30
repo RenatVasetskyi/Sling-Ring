@@ -50,7 +50,6 @@ namespace Game.Turrets
             _pauseService?.Unregister(this);
         }
 
-        /// <summary>Mechanical pause: freeze the bullet in flight.</summary>
         public void Pause()
         {
             _paused = true;

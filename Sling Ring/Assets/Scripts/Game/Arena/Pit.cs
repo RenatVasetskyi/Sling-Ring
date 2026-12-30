@@ -37,7 +37,6 @@ namespace Game.Arena
             _pauseService = pauseService;
         }
 
-        /// <summary>Mechanical pause: freeze the grow/close (and gulp) tweens at their exact position.</summary>
         public void Pause()
         {
             _life?.Pause();

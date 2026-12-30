@@ -61,7 +61,6 @@ namespace Game.Enemy
             ActorGroundingUtility.SnapToGround(_transform, _grounding, _data.GroundRecoveryProbeDistance);
         }
 
-        /// <summary>Arms the ground-contact memory window.</summary>
         public void MarkGroundContact()
         {
             _timers.GroundContact.Set(_data.GroundContactMemory);

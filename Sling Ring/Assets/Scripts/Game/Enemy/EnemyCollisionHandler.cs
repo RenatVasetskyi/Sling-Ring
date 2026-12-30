@@ -72,7 +72,6 @@ namespace Game.Enemy
                 _groundRecovery.MarkGroundContact();
         }
 
-        /// <summary>Resets the ground-bounce counter for a fresh spawn / pool reuse.</summary>
         public void ResetForSpawn()
         {
             _groundBounceCount = 0;
@@ -84,7 +83,6 @@ namespace Game.Enemy
             _groundBounceCount = 0;
         }
 
-        /// <summary>The sweep-along-trajectory damage tick, run from the recovery/knockback states.</summary>
         public void SweepImpactDamage()
         {
             if (!_impact.DamageDuringSweep())

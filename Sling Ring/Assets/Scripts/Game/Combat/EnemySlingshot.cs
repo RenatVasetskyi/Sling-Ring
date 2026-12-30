@@ -9,36 +9,30 @@ using Zenject;
 namespace Game.Combat
 {
     /// <summary>
-    ///     The lasso orchestrator: runs the grab state machine (Idle → Throwing → Wrapping → Pulling → Spinning),
-    ///     the spin/pull/launch physics in FixedUpdate, and assembles the rope frame each frame. The distinct
-    ///     concerns are delegated to helpers — <see cref="IRopeTension" /> (tension math), <see cref="IEnemyTargetFinder" />
-    ///     (grab target search), <see cref="ISnapBurstEffect" /> (break VFX) and <see cref="IHookTargetMarkerPresenter" />
-    ///     (target highlight) — leaving only the core combat-feel logic here.
+    ///     The lasso itself: throw, wrap, pull in, spin, let go. It owns the order of those steps and the input that
+    ///     drives them; the spin math is in <see cref="LassoOrbit" />, the breaking point in
+    ///     <see cref="IRopeTension" />, target search in <see cref="IEnemyTargetFinder" /> and drawing in
+    ///     <see cref="RopeRenderer" />.
     /// </summary>
     public class EnemySlingshot : MonoBehaviour, IPausable
     {
         [SerializeField] private Transform _lassoOrigin;
         private readonly IEnemyTargetFinder _finder = new EnemyTargetFinder();
         private readonly IHookTargetMarkerPresenter _marker = new HookTargetMarkerPresenter();
+        private readonly LassoOrbit _orbit = new();
         private readonly RopeRenderer _rope = new();
         private readonly ISnapBurstEffect _snapBurst = new SnapBurstEffect();
         private readonly IRopeTension _tension = new RopeTension();
-        private float _chargeTimer;
         private float _cooldownTimer;
         private SlingshotData _data;
         private EnemyController _grabbedEnemy;
-        private float _holdAngle;
-
         private IInputService _inputService;
         private bool _paused;
         private IPauseService _pauseService;
         private Vector3 _lassoEnd;
-        private Vector3 _lastEnemyPos;
         private Vector3 _pullStartPosition;
         private float _pullTimer;
         private bool _releaseRequested;
-        private float _spinBlockedTimer;
-        private float _spinSpeed;
         private LassoState _state;
         private EnemyController _targetEnemy;
         private float _throwTimer;
@@ -58,6 +52,7 @@ namespace Game.Combat
             _pauseService = pauseService;
             _data = gameSettings.SlingshotData;
             _rope.Initialize(transform, _data, gameSettings.Prefabs.LassoRopePrefab);
+            _orbit.Initialize(_data);
             _finder.Initialize(transform, _data);
             _tension.Initialize(_data);
             _tension.Changed += OnTensionChanged;
@@ -71,7 +66,6 @@ namespace Game.Combat
             _pauseService?.Unregister(this);
         }
 
-        /// <summary>Mechanical pause: freeze the lasso state machine + physics (Update/FixedUpdate gate) and the snap burst.</summary>
         public void Pause()
         {
             if (_paused)
@@ -186,80 +180,27 @@ namespace Game.Combat
                 enemyRopeCenter: _grabbedEnemy != null ? GetEnemyRopeCenter(_grabbedEnemy) : Vector3.zero,
                 grabbedEnemy: _grabbedEnemy,
                 wrapTimer: _wrapTimer,
-                chargeProgress: GetChargeProgress(),
+                chargeProgress: _orbit.Charge,
                 tensionWarning: _tension.Warning);
         }
 
         private void TickSpin()
         {
-            AdvanceCharge();
-            UpdateSpinSpeed();
-
-            if (TickTensionAndCheckBreak())
-                return;
-
-            FollowHoldPosition();
-            CheckSpinBlocked();
-        }
-
-        // The held enemy can snag on geometry and stop orbiting; comparing against the expected orbit point fails
-        // because it keeps sweeping past a stuck body. Instead compare distance actually travelled vs distance the
-        // spin should carry it — falling short for SpinBlockedBreakTime means snagged, so snap the rope and drop it.
-        private void CheckSpinBlocked()
-        {
-            if (_grabbedEnemy == null)
-                return;
-
-            Vector3 position = _grabbedEnemy.transform.position;
-            float moved = Vector3.Distance(position, _lastEnemyPos);
-            _lastEnemyPos = position;
-
-            float expected = Mathf.Abs(_spinSpeed) * Mathf.Deg2Rad * _data.HoldRadius * Time.fixedDeltaTime;
-
-            if (moved < expected * _data.SpinBlockedMoveFraction)
-                _spinBlockedTimer += Time.fixedDeltaTime;
-            else
-                _spinBlockedTimer = 0f;
-
-            if (_spinBlockedTimer >= _data.SpinBlockedBreakTime)
-                BreakRope();
-        }
-
-        private void AdvanceCharge()
-        {
-            _chargeTimer = Mathf.Min(_chargeTimer + Time.fixedDeltaTime, _data.ChargeDuration);
-            ChargeChanged?.Invoke(GetChargeProgress());
-        }
-
-        private void UpdateSpinSpeed()
-        {
-            float spinProgress = Mathf.SmoothStep(0f, 1f, GetChargeProgress());
-            float weightFactor = GetGrabbedWeightFactor();
-            float targetSpinSpeed = Mathf.Lerp(_data.HoldAngularSpeed, _data.MaxHoldAngularSpeed, spinProgress) *
-                                    weightFactor;
-            _spinSpeed = Mathf.MoveTowards(_spinSpeed, targetSpinSpeed,
-                _data.SpinAcceleration * weightFactor * Time.fixedDeltaTime);
-            _holdAngle += _spinSpeed * Time.fixedDeltaTime;
-        }
-
-        // Returns true if the rope broke this step (BreakRope already ran) so the spin tick stops.
-        private bool TickTensionAndCheckBreak()
-        {
-            _tension.Tick(_grabbedEnemy.TypeData.Weight, _grabbedEnemy.TypeData.TensionRateMultiplier,
-                GetChargeProgress(), Time.fixedDeltaTime);
+            EnemyTypeData type = _grabbedEnemy.TypeData;
+            _orbit.Tick(type.Weight, Time.fixedDeltaTime);
+            ChargeChanged?.Invoke(_orbit.Charge);
+            _tension.Tick(type.Weight, type.TensionRateMultiplier, _orbit.Charge, Time.fixedDeltaTime);
 
             if (_tension.IsBroken)
             {
                 BreakRope();
-                return true;
+                return;
             }
 
-            return false;
-        }
+            _grabbedEnemy.MoveGrabbed(_orbit.GetHoldPosition(transform.position), _data.HoldFollowSpeed);
 
-        private void FollowHoldPosition()
-        {
-            _grabbedEnemy.MoveGrabbed(GetHoldPosition(), _data.HoldFollowSpeed);
+            if (_orbit.IsBlocked(_grabbedEnemy.transform.position, Time.fixedDeltaTime))
+                BreakRope();
         }
 
         private void TryThrowLasso()
@@ -277,7 +218,7 @@ namespace Game.Combat
             _throwTimer = 0f;
             _wrapTimer = 0f;
             _pullTimer = 0f;
-            _chargeTimer = 0f;
+            _orbit.ResetCharge();
             _releaseRequested = false;
             _state = LassoState.Throwing;
             LassoThrown?.Invoke();
@@ -305,9 +246,7 @@ namespace Game.Combat
             _grabbedEnemy = enemy;
             _targetEnemy = null;
             _grabbedEnemy.Grab();
-            _holdAngle = Vector3.SignedAngle(Vector3.forward,
-                GetPlanarDirectionTo(enemy.transform.position), Vector3.up);
-            _spinSpeed = _data.HoldAngularSpeed * GetGrabbedWeightFactor();
+            _orbit.Begin(GetPlanarDirectionTo(enemy.transform.position), enemy.TypeData.Weight);
             _wrapTimer = 0f;
             _state = LassoState.Wrapping;
         }
@@ -342,7 +281,8 @@ namespace Game.Combat
 
             float progress = Mathf.Clamp01(_pullTimer / Mathf.Max(_data.PullToHoldDuration, 0.01f));
             float easedProgress = Mathf.SmoothStep(0f, 1f, progress);
-            Vector3 targetPosition = Vector3.Lerp(_pullStartPosition, GetHoldPosition(), easedProgress);
+            Vector3 targetPosition = Vector3.Lerp(_pullStartPosition,
+                _orbit.GetHoldPosition(transform.position), easedProgress);
             targetPosition += Vector3.up * (Mathf.Sin(easedProgress * Mathf.PI) * _data.PullToHoldArcHeight);
 
             _grabbedEnemy.MoveGrabbed(targetPosition, _data.HoldFollowSpeed);
@@ -353,12 +293,7 @@ namespace Game.Combat
 
         private void StartSpin()
         {
-            _chargeTimer = 0f;
-            _spinBlockedTimer = 0f;
-
-            if (_grabbedEnemy != null)
-                _lastEnemyPos = _grabbedEnemy.transform.position;
-
+            _orbit.StartSpin(_grabbedEnemy.transform.position);
             _state = LassoState.Spinning;
             _releaseRequested = _releaseRequested || SlingshotReleased();
             EnemyGrabbed?.Invoke();
@@ -366,41 +301,12 @@ namespace Game.Combat
 
         private void LaunchGrabbedEnemy()
         {
-            Vector3 launchDirection = GetLaunchDirection();
-            float launchProgress = Mathf.SmoothStep(0f, 1f, GetChargeProgress());
-            float chargeProgress = GetChargeProgress();
-            float launchForce = _data.LaunchForce *
-                                Mathf.Lerp(_data.MinChargeLaunchMultiplier, _data.MaxChargeLaunchMultiplier,
-                                    launchProgress) *
-                                GetGrabbedLaunchMultiplier();
-            Vector3 velocity = launchDirection.normalized * launchForce;
-            velocity.y = -Mathf.Lerp(_data.LaunchDownwardVelocity,
-                _data.LaunchDownwardVelocity * _data.LaunchDownwardMaxChargeMultiplier, launchProgress);
-
-            _grabbedEnemy.Launch(velocity, _data.LaunchDuration);
+            float charge = _orbit.Charge;
+            _grabbedEnemy.Launch(_orbit.GetLaunchVelocity(_grabbedEnemy.TypeData.LaunchVelocityMultiplier),
+                _data.LaunchDuration);
             ResetLasso();
             _cooldownTimer = _data.Cooldown;
-            EnemyLaunched?.Invoke(chargeProgress);
-        }
-
-        private Vector3 GetLaunchDirection()
-        {
-            Vector3 orbitDirection = GetHoldPosition() - transform.position;
-            orbitDirection.y = 0f;
-
-            if (orbitDirection.sqrMagnitude <= 0.001f)
-                return transform.forward;
-
-            Vector3 tangent = Vector3.Cross(Vector3.up, orbitDirection.normalized);
-            return tangent.normalized;
-        }
-
-        private Vector3 GetHoldPosition()
-        {
-            // Orbit stretches outward with charge (rubber-band): tight on a fresh grab, widest at full spin.
-            float radius = Mathf.Lerp(_data.HoldRadiusStart, _data.HoldRadius, GetChargeProgress());
-            Vector3 direction = Quaternion.Euler(0f, _holdAngle, 0f) * Vector3.forward;
-            return transform.position + Vector3.up * _data.HoldHeight + direction * radius;
+            EnemyLaunched?.Invoke(charge);
         }
 
         private Vector3 GetLassoOrigin()
@@ -438,16 +344,11 @@ namespace Game.Combat
             _targetEnemy = null;
             _grabbedEnemy = null;
             _state = LassoState.Idle;
-            _chargeTimer = 0f;
+            _orbit.ResetCharge();
             ChargeChanged?.Invoke(0f);
             _tension.Reset();
             _releaseRequested = false;
             _rope.Hide();
-        }
-
-        private float GetChargeProgress()
-        {
-            return Mathf.Clamp01(_chargeTimer / Mathf.Max(_data.ChargeDuration, 0.01f));
         }
 
         private void BreakRope()
@@ -468,20 +369,6 @@ namespace Game.Combat
             _cooldownTimer = _data.Cooldown * _data.BreakCooldownMultiplier;
             _snapBurst.Play(breakPoint);
             RopeBroke?.Invoke();
-        }
-
-        private float GetGrabbedWeightFactor()
-        {
-            if (_grabbedEnemy == null)
-                return 1f;
-
-            float weight = Mathf.Max(0.1f, _grabbedEnemy.TypeData.Weight);
-            return Mathf.Clamp(1f / weight, _data.WeightFactorMin, _data.WeightFactorMax);
-        }
-
-        private float GetGrabbedLaunchMultiplier()
-        {
-            return _grabbedEnemy != null ? _grabbedEnemy.TypeData.LaunchVelocityMultiplier : 1f;
         }
 
         // Level-based (not the release edge) on purpose: an edge fired while paused is swallowed (input is muted),

@@ -16,23 +16,20 @@ namespace Game.Enemy
     ///     or an endless, escalating <see cref="SurvivalRoutine" /> for an <c>IsEndless</c> level (never wins — the
     ///     player plays until they die). The level also drives the on-screen enemy cap (<see cref="MaxEnemies" />).
     /// </summary>
-    public class EnemySpawner : IEnemySpawner, IPausable
+    public class EnemySpawner : IEnemySpawner
     {
-        private readonly ICoroutineRunner _coroutineRunner;
         private readonly IEnemyFactory _enemyFactory;
         private readonly GameSettings _gameSettings;
         private readonly ILevelService _levelService;
-        private readonly IPauseService _pauseService;
         private readonly ISafeSpawnFinder _placementFinder = new SafeSpawnFinder();
+        private readonly PausableRoutine _routine;
         private int _aliveEnemies;
         private int _livingEnemies;
-        private bool _paused;
         private bool _waveClearPending;
         private float _spawnHeightOffset;
         private Transform _spawnParent;
-
-        private Coroutine _spawnRoutine;
         private Transform _target;
+
         public event Action AllWavesCleared;
         public event Action<int, int> WaveChanged;
         public event Action WaveCleared;
@@ -40,11 +37,10 @@ namespace Game.Enemy
         public EnemySpawner(ICoroutineRunner coroutineRunner, IEnemyFactory enemyFactory, GameSettings gameSettings,
             ILevelService levelService, IPauseService pauseService)
         {
-            _coroutineRunner = coroutineRunner;
             _enemyFactory = enemyFactory;
             _gameSettings = gameSettings;
             _levelService = levelService;
-            _pauseService = pauseService;
+            _routine = new PausableRoutine(coroutineRunner, pauseService);
         }
 
         private LevelDefinition CurrentLevel => _levelService.Selected;
@@ -56,17 +52,6 @@ namespace Game.Enemy
         private WaveData[] CurrentWaves =>
             CurrentLevel != null ? CurrentLevel.Waves : _gameSettings.Waves;
 
-        /// <summary>Mechanical pause: stop the spawn timer accumulating (PausableWait holds), so no spawns fire while paused.</summary>
-        public void Pause()
-        {
-            _paused = true;
-        }
-
-        public void Resume()
-        {
-            _paused = false;
-        }
-
         public void Initialize(Transform target, Vector3 center, Transform spawnParent, float spawnHeightOffset)
         {
             _target = target;
@@ -74,59 +59,18 @@ namespace Game.Enemy
             _spawnHeightOffset = spawnHeightOffset;
             _aliveEnemies = 0;
             _livingEnemies = 0;
-            _placementFinder.Initialize(center, target, _gameSettings.SpawnAreaData, BlockerMask());
+            _placementFinder.Initialize(center, target, _gameSettings.SpawnAreaData,
+                _gameSettings.SlingshotData.SpawnBlockerMask);
         }
 
         public void StartSpawn()
         {
-            if (_spawnRoutine != null)
-                return;
-
-            _spawnRoutine = _coroutineRunner.StartCoroutine(PickRoutine());
-            _pauseService.Register(this);
+            _routine.Start(PickRoutine());
         }
 
         public void StopSpawn()
         {
-            _pauseService?.Unregister(this);
-
-            if (_spawnRoutine == null)
-                return;
-
-            try
-            {
-                _coroutineRunner.StopCoroutine(_spawnRoutine);
-            }
-            catch (MissingReferenceException)
-            {
-                // Unity can destroy the runner before Zenject disposes local scene services.
-            }
-            finally
-            {
-                _spawnRoutine = null;
-            }
-        }
-
-        // Walls/boxes and the Default-layer pit & pickup triggers (ObstacleLayer) plus live enemies (EnemyLayer),
-        // so one clearance test keeps a fresh spawn out of all of them.
-        private LayerMask BlockerMask()
-        {
-            return _gameSettings.SlingshotData.ObstacleLayer.value | _gameSettings.SlingshotData.EnemyLayer.value;
-        }
-
-        // A WaitForSeconds that freezes while paused — it holds its remaining time instead of restarting the
-        // interval on resume (StopCoroutine would lose the elapsed time WaitForSeconds hides).
-        private IEnumerator PausableWait(float seconds)
-        {
-            float remaining = seconds;
-
-            while (remaining > 0f)
-            {
-                if (!_paused)
-                    remaining -= Time.deltaTime;
-
-                yield return null;
-            }
+            _routine.Stop();
         }
 
         // Endless Survival wins nothing → runs SurvivalRoutine; a campaign level runs its fixed waves; a level with
@@ -151,7 +95,7 @@ namespace Game.Enemy
                 if (_aliveEnemies < MaxEnemies)
                     Spawn(PickEnemyType());
 
-                yield return PausableWait(_gameSettings.SpawnData.EnemySpawnDelay);
+                yield return _routine.Wait(_gameSettings.SpawnData.EnemySpawnDelay);
             }
         }
 
@@ -169,7 +113,7 @@ namespace Game.Enemy
 
                 _waveClearPending = false;
                 WaveChanged?.Invoke(waveIndex + 1, waves.Length);
-                yield return PausableWait(Mathf.Max(0f, wave.DelayBeforeWave));
+                yield return _routine.Wait(Mathf.Max(0f, wave.DelayBeforeWave));
 
                 List<EnemyTypeData> spawnQueue = BuildWaveQueue(wave);
 
@@ -185,10 +129,9 @@ namespace Game.Enemy
                     RaiseWaveCleared();
 
                 while (_aliveEnemies > 0)
-                    yield return PausableWait(pollInterval);
+                    yield return _routine.Wait(pollInterval);
             }
 
-            _spawnRoutine = null;
             AllWavesCleared?.Invoke();
         }
 
@@ -204,7 +147,7 @@ namespace Game.Enemy
             while (true)
             {
                 WaveChanged?.Invoke(wave, 0); // total 0 = endless; the HUD shows a bare "Wave N"
-                yield return PausableWait(survival.WaveGap);
+                yield return _routine.Wait(survival.WaveGap);
 
                 int count = Mathf.Min(survival.MaxEnemiesPerWave,
                     survival.BaseEnemiesPerWave + (wave - 1) * survival.CountGrowthPerWave);
@@ -218,7 +161,7 @@ namespace Game.Enemy
                 // Wait for the whole wave to be cleared before escalating — otherwise waves pile on top of each other
                 // (the on-screen cap alone just keeps the arena full without ever "finishing" a wave).
                 while (_aliveEnemies > 0)
-                    yield return PausableWait(pollInterval);
+                    yield return _routine.Wait(pollInterval);
 
                 wave++;
             }
@@ -231,10 +174,10 @@ namespace Game.Enemy
             foreach (EnemyTypeData type in queue)
             {
                 while (_aliveEnemies >= MaxEnemies)
-                    yield return PausableWait(pollInterval);
+                    yield return _routine.Wait(pollInterval);
 
                 Spawn(type);
-                yield return PausableWait(interval);
+                yield return _routine.Wait(interval);
             }
         }
 

@@ -66,7 +66,6 @@ namespace Game.Visuals
             _animator.SetFloat(MoveMultHash, moveMult);
         }
 
-        /// <summary>Mechanical pause: freeze the Animator on the current frame (never <c>Time.timeScale</c>).</summary>
         public void SetPaused(bool value)
         {
             _paused = value;

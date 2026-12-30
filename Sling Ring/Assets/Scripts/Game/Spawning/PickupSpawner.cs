@@ -1,143 +1,78 @@
 using System;
-using System.Collections;
 using Architecture.Services.Interfaces;
 using Data;
 using Game.Pickups;
 using Game.Pickups.Interfaces;
 using UnityEngine;
-using Random = System.Random;
+using Random = UnityEngine.Random;
 
 namespace Game.Spawning
 {
-    public class PickupSpawner : IPickupSpawner, IPausable
+    /// <summary>
+    ///     Drops health orbs on clear spots of the arena and announces each one for the HUD toast. Cadence and cap
+    ///     live in <see cref="CappedSpawnLoop" />.
+    /// </summary>
+    public class PickupSpawner : IPickupSpawner
     {
-        private readonly ICoroutineRunner _coroutineRunner;
         private readonly GameSettings _gameSettings;
-        private readonly IPauseService _pauseService;
+        private readonly CappedSpawnLoop _loop;
         private readonly IPickupFactory _pickupFactory;
         private readonly ISafeSpawnFinder _placementFinder = new SafeSpawnFinder();
-        private int _alivePickups;
-        private bool _paused;
         private float _spawnHeightOffset;
         private Transform _spawnParent;
-
-        private Coroutine _spawnRoutine;
 
         public event Action<string, float> PickupSpawned;
 
         public PickupSpawner(ICoroutineRunner coroutineRunner, IPickupFactory pickupFactory, GameSettings gameSettings,
             IPauseService pauseService)
         {
-            _coroutineRunner = coroutineRunner;
             _pickupFactory = pickupFactory;
             _gameSettings = gameSettings;
-            _pauseService = pauseService;
-        }
-
-        public void Pause()
-        {
-            _paused = true;
-        }
-
-        public void Resume()
-        {
-            _paused = false;
-        }
-
-        // WaitForSeconds that holds its remaining time while paused instead of restarting the interval.
-        private IEnumerator PausableWait(float seconds)
-        {
-            float remaining = seconds;
-
-            while (remaining > 0f)
-            {
-                if (!_paused)
-                    remaining -= Time.deltaTime;
-
-                yield return null;
-            }
+            _loop = new CappedSpawnLoop(coroutineRunner, pauseService,
+                () => _gameSettings.SpawnData.PickupSpawnDelay, () => _gameSettings.SpawnData.MaxPickups, TrySpawn);
         }
 
         public void Initialize(Vector3 center, Transform player, Transform spawnParent, float spawnHeightOffset)
         {
             _spawnParent = spawnParent;
             _spawnHeightOffset = spawnHeightOffset;
-            _alivePickups = 0;
-            _placementFinder.Initialize(center, player, _gameSettings.SpawnAreaData, BlockerMask());
+            _loop.Reset();
+            _placementFinder.Initialize(center, player, _gameSettings.SpawnAreaData,
+                _gameSettings.SlingshotData.SpawnBlockerMask);
         }
 
         public void StartSpawn()
         {
-            if (_spawnRoutine != null)
-                return;
-
-            _spawnRoutine = _coroutineRunner.StartCoroutine(SpawnLoop());
-            _pauseService.Register(this);
+            _loop.Start();
         }
 
         public void StopSpawn()
         {
-            _pauseService?.Unregister(this);
-
-            if (_spawnRoutine == null)
-                return;
-
-            try
-            {
-                _coroutineRunner.StopCoroutine(_spawnRoutine);
-            }
-            catch (MissingReferenceException)
-            {
-                // Unity can destroy the runner before Zenject disposes local scene services.
-            }
-            finally
-            {
-                _spawnRoutine = null;
-            }
-        }
-        
-        // ObstacleLayer (walls + Default-layer pit/pickup triggers) unioned with live enemies, so one clearance
-        // test keeps a fresh orb off walls, pits, and other spawns.
-        private LayerMask BlockerMask()
-        {
-            return _gameSettings.SlingshotData.ObstacleLayer.value | _gameSettings.SlingshotData.EnemyLayer.value;
+            _loop.Stop();
         }
 
-        private IEnumerator SpawnLoop()
-        {
-            while (true)
-            {
-                yield return PausableWait(_gameSettings.SpawnData.PickupSpawnDelay);
-
-                if (_alivePickups < _gameSettings.SpawnData.MaxPickups)
-                    Spawn();
-            }
-        }
-
-        private void Spawn()
+        private bool TrySpawn()
         {
             if (!_placementFinder.TryFind(out Vector3 position))
-                return;
+                return false;
 
             Vector3 spawnPosition = position + Vector3.up * _spawnHeightOffset;
-            Quaternion rotation = Quaternion.Euler(0f, UnityEngine.Random.value * 360f, 0f);
-
+            Quaternion rotation = Quaternion.Euler(0f, Random.value * 360f, 0f);
             HealthOrbPickup pickup = _pickupFactory.CreateHealthOrb(spawnPosition, rotation, _spawnParent);
 
             if (pickup == null)
-                return;
+                return false;
 
             pickup.Collected += OnPickupCollected;
-
-            _alivePickups++;
             PickupSpawned?.Invoke(_gameSettings.PickupData.RareSpawnMessage,
                 _gameSettings.PickupData.SpawnToastDuration);
+            return true;
         }
 
         private void OnPickupCollected(HealthOrbPickup pickup)
         {
             pickup.Collected -= OnPickupCollected;
-            _alivePickups = Mathf.Max(0, _alivePickups - 1);
+            _loop.Release();
         }
     }
 }

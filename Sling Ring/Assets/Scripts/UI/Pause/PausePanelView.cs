@@ -38,7 +38,6 @@ namespace UI.Pause
             gameObject.SetActive(false);
         }
 
-        /// <summary>Animated close (quick shrink + fade), then deactivates. Used when the player resumes.</summary>
         public void Close()
         {
             UiTween.CloseWindow(_window, _canvasGroup, () =>
